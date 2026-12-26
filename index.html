@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zombie Survival</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10151a;color:#fff;font:15px Arial;overflow:hidden}canvas{display:block;width:100vw;height:100vh;background:#25342e}
+#hud{position:fixed;top:12px;left:12px;display:flex;gap:8px;flex-wrap:wrap;max-width:calc(100% - 24px);pointer-events:none}
+.stat{background:#101820dc;border:1px solid #ffffff30;border-radius:10px;padding:8px 11px;font-weight:bold}
+#bottom{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:7px;flex-wrap:wrap;justify-content:center;width:calc(100% - 20px)}
+button{border:1px solid #ffffff50;background:#263b42;color:#fff;border-radius:9px;padding:10px 13px;font-weight:bold;cursor:pointer}button:disabled{opacity:.4}
+#overlay{position:fixed;inset:0;background:#071014eF;display:grid;place-items:center;padding:20px;text-align:center}
+#panel{max-width:520px;background:#17232a;border:1px solid #ffffff30;border-radius:18px;padding:24px}
+#panel h1{font-size:clamp(28px,6vw,48px);margin:0 0 8px;color:#a8e06b}
+#panel p{line-height:1.55;color:#d4e0e5}
+#msg{position:fixed;top:85px;left:50%;transform:translateX(-50%);background:#101820e8;border-radius:20px;padding:9px 14px;display:none}
+#hint{position:fixed;right:12px;top:12px;background:#101820c9;padding:9px 12px;border-radius:10px;font-size:13px}
+@media(max-width:600px){#hint{display:none}.stat{font-size:12px;padding:7px 8px}button{padding:9px}}
+</style></head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+ <div class="stat" id="score">⭐ Point: 0</div><div class="stat" id="health">❤️ Liv: 100</div><div class="stat" id="wave">🧟 Bølge: 1</div><div class="stat" id="weapon">🔫 Pistol</div><div class="stat" id="ammo">Ammo: ∞</div><div class="stat" id="mapname">🗺️ Bane: Byen</div>
+</div>
+<div id="hint">WASD: bevæg dig · Mus: sigt og skyd · 1–4: våben</div>
+<div id="msg"></div>
+<div id="bottom"><button id="pistol">1 · Pistol</button><button id="shotgun">2 · Haglgevær · 300</button><button id="rifle">3 · Automatvåben · 600</button><button id="laser">4 · 🟣 Plasma · 1000</button><button id="mapBtn">🗺️ Skift bane</button></div>
+<div id="overlay"><div id="panel"><h1>🧟 ZOMBIE SURVIVAL</h1><p>Overlev så mange bølger som muligt! Besejr zombier, saml point og lås op for nye våben.</p><p><b>WASD</b> bevæger dig · <b>Mus</b> sigter og skyder · <b>1–4</b> vælger våben</p><button id="start">START SPILLET</button></div></div>
+<script>
+(()=>{
+const c=document.getElementById('c'),ctx=c.getContext('2d');let W,H,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}addEventListener('resize',resize);resize();
+const ui=id=>document.getElementById(id);let running=false,player={x:0,y:0,r:15,hp:100,angle:0,inv:0},keys={},mouse={x:W/2,y:H/2,down:false};
+let score=0,wave=1,kills=0,zombies=[],bullets=[],particles=[],lastSpawn=0,lastShot=0,weapon='pistol',unlocked={pistol:true},high=0,gameTime=0,mapIndex=0;
+const maps=[{name:'Byen',bg:'#34483c',grid:'#405747',building:'#58666a',roof:'#718184',accent:'#9bb4a8'},{name:'Skovlejren',bg:'#203d2c',grid:'#31543a',building:'#526548',roof:'#75865a',accent:'#b1c47b'},{name:'Fabrikken',bg:'#34383d',grid:'#4b5055',building:'#66696c',roof:'#898d91',accent:'#d4a65d'},{name:'Frostbyen',bg:'#354a5b',grid:'#4d6576',building:'#8296a3',roof:'#a9bac4',accent:'#d6e6ec'}];
+const guns={pistol:{name:'Pistol',cost:0,damage:34,rate:380,speed:9,pellets:1,color:'#ffe28a'},shotgun:{name:'Haglgevær',cost:300,damage:24,rate:780,speed:8,pellets:6,color:'#ffd18b'},rifle:{name:'Automatvåben',cost:600,damage:22,rate:115,speed:12,pellets:1,color:'#9ee8ff'},laser:{name:'Plasma',cost:1000,damage:70,rate:540,speed:13,pellets:1,color:'#d4a0ff'}};
+const world={x:0,y:0};
+function msg(t){let e=ui('msg');e.textContent=t;e.style.display='block';clearTimeout(msg.t);msg.t=setTimeout(()=>e.style.display='none',1700)}
+function updateUI(){ui('score').textContent='⭐ Point: '+score;ui('health').textContent='❤️ Liv: '+Math.max(0,Math.ceil(player.hp));ui('wave').textContent='🧟 Bølge: '+wave;ui('weapon').textContent='🔫 '+guns[weapon].name;ui('mapname').textContent='🗺️ Bane: '+maps[mapIndex].name;ui('ammo').textContent='Ammo: '+(weapon==='pistol'?'∞':'∞');for(let k in guns){let b=ui(k);b.disabled=!unlocked[k]&&score<guns[k].cost;b.textContent=(k==='pistol'?'1':k==='shotgun'?'2':k==='rifle'?'3':'4')+' · '+guns[k].name+(k==='pistol'?'':unlocked[k]?' ✓':' · '+guns[k].cost)}}
+function choose(k){if(!unlocked[k]){if(score>=guns[k].cost){score-=guns[k].cost;unlocked[k]=true;msg(guns[k].name+' låst op!')}else{msg('Du mangler '+(guns[k].cost-score)+' point');return}}weapon=k;updateUI()}
+Object.keys(guns).forEach(k=>ui(k).onclick=()=>choose(k));
+ui('mapBtn').onclick=()=>{mapIndex=(mapIndex+1)%maps.length;updateUI();msg('Ny bane: '+maps[mapIndex].name)};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if('1234'.includes(e.key))choose(['pistol','shotgun','rifle','laser'][+e.key-1]);if(e.key===' ')e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+c.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+c.addEventListener('mousedown',()=>mouse.down=true);addEventListener('mouseup',()=>mouse.down=false);
+function spawn(){let a=Math.random()*Math.PI*2,dist=Math.max(W,H)*.65+60;let x=player.x+Math.cos(a)*dist,y=player.y+Math.sin(a)*dist;let tough=Math.random()<Math.min(.08+wave*.025,.38);zombies.push({x,y,r:tough?20:15,hp:tough?110+wave*8:55+wave*5,max:tough?110+wave*8:55+wave*5,speed:(tough?0.48:0.72)+Math.min(wave*.045,.65),tough,hit:0,phase:Math.random()*6})}
+function shoot(){let g=guns[weapon],now=performance.now();if(now-lastShot<g.rate)return;lastShot=now;let a=Math.atan2(mouse.y-H/2,mouse.x-W/2);for(let i=0;i<g.pellets;i++){let spread=(Math.random()-.5)*(g.pellets>1?.5:.045);let ang=a+spread;bullets.push({x:player.x+Math.cos(ang)*20,y:player.y+Math.sin(ang)*20,vx:Math.cos(ang)*g.speed,vy:Math.sin(ang)*g.speed,damage:g.damage,color:g.color,kind:weapon,life:55})}for(let i=0;i<5;i++)particles.push({x:player.x+Math.cos(a)*20,y:player.y+Math.sin(a)*20,vx:(Math.random()-.5)*2,vy:(Math.random()-.5)*2,life:10,color:g.color})}
+function burst(x,y,color,n=8){for(let i=0;i<n;i++){let a=Math.random()*Math.PI*2,s=Math.random()*3;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:20+Math.random()*15,color})}}
+function endGame(){running=false;high=Math.max(high,score);ui('overlay').style.display='grid';ui('panel').innerHTML='<h1>GAME OVER</h1><p>Du nåede bølge <b>'+wave+'</b> og fik <b>'+score+'</b> point.</p><p>Highscore i denne omgang: '+high+'</p><button id="start">SPIL IGEN</button>';ui('start').onclick=reset}
+function reset(){score=0;wave=1;kills=0;mapIndex=0;player={x:0,y:0,r:15,hp:100,angle:0,inv:0};zombies=[];bullets=[];particles=[];unlocked={pistol:true};weapon='pistol';lastSpawn=0;gameTime=0;running=true;ui('overlay').style.display='none';updateUI();msg('Overlev zombie-bølgerne!')}
+ui('start').onclick=reset;
+function drawWorld(){let theme=maps[mapIndex];ctx.fillStyle=theme.bg;ctx.fillRect(0,0,W,H);let ox=(-player.x%100+100)%100,oy=(-player.y%100+100)%100;
+ctx.strokeStyle=theme.grid;ctx.lineWidth=1;for(let x=ox-100;x<W+100;x+=100){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=oy-100;y<H+100;y+=100){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+for(let i=-2;i<Math.ceil(W/170)+2;i++)for(let j=-2;j<Math.ceil(H/170)+2;j++){let bx=i*170+45+ox%170,by=j*170+45+oy%170;ctx.fillStyle=theme.building;ctx.fillRect(bx,by,72,60);ctx.fillStyle=theme.roof;ctx.fillRect(bx+8,by+8,56,44);ctx.fillStyle=theme.accent;ctx.fillRect(bx+15,by+14,12,10);ctx.fillRect(bx+44,by+14,12,10);ctx.fillStyle='#28343a';ctx.fillRect(bx+29,by+32,15,20)}
+if(mapIndex===1){for(let i=0;i<18;i++){let x=((i*137+ox*.4)%(W+80))-40,y=((i*91+oy*.5)%(H+80))-40;ctx.fillStyle='#193522';ctx.beginPath();ctx.arc(x,y,18+(i%3)*5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#725239';ctx.fillRect(x-3,y+8,6,16)}}
+if(mapIndex===2){for(let i=0;i<9;i++){let x=((i*191+ox*.3)%(W+120))-60,y=((i*127+oy*.3)%(H+120))-60;ctx.fillStyle='#b17b42';ctx.fillRect(x,y,35,8);ctx.fillStyle='#252b30';ctx.fillRect(x+5,y+8,5,27);ctx.fillRect(x+25,y+8,5,27)}}
+if(mapIndex===3){ctx.fillStyle='#d5e8ef';for(let i=0;i<50;i++){let x=(i*83+ox*.2)%(W+20),y=(i*47+oy*.25)%(H+20);ctx.globalAlpha=.5;ctx.fillRect(x,y,3,3)}ctx.globalAlpha=1}
+}
+function drawHuman(x,y,r,color){ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(x+3,y+7,r*1.05,r*.7,0,0,Math.PI*2);ctx.fill();ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e7c7a6';ctx.beginPath();ctx.arc(x,y-3,r*.48,0,Math.PI*2);ctx.fill();ctx.fillStyle='#171d1b';ctx.fillRect(x-7,y-6,4,3);ctx.fillRect(x+3,y-6,4,3)}
+function loop(){requestAnimationFrame(loop);if(!running)return;let now=performance.now();let dx=(keys.d?1:0)-(keys.a?1:0),dy=(keys.s?1:0)-(keys.w?1:0),len=Math.hypot(dx,dy)||1;player.x+=dx/len*3.1;player.y+=dy/len*3.1;player.angle=Math.atan2(mouse.y-H/2,mouse.x-W/2);if(mouse.down)shoot();gameTime++;
+let interval=Math.max(350,1250-wave*55);if(now-lastSpawn>interval&&zombies.length<8+wave*3){spawn();lastSpawn=now}
+if(kills>=wave*8){wave++;kills=0;player.hp=Math.min(100,player.hp+12);msg('Bølge '+wave+'! +12 liv');}
+for(let z of zombies){let a=Math.atan2(player.y-z.y,player.x-z.x),d=Math.hypot(player.x-z.x,player.y-z.y);z.x+=Math.cos(a)*z.speed;z.y+=Math.sin(a)*z.speed;z.phase+=.12;if(d<player.r+z.r&&player.inv<=0){player.hp-=z.tough?13:8;player.inv=35;burst(player.x,player.y,'#e55b4b',5);if(player.hp<=0){updateUI();endGame();return}}}
+if(player.inv>0)player.inv--;
+for(let b of bullets){b.x+=b.vx;b.y+=b.vy;b.life--;for(let z of zombies){if(z.hp>0&&Math.hypot(b.x-z.x,b.y-z.y)<z.r+4){z.hp-=b.damage;b.life=0;burst(b.x,b.y,b.color,3);break}}}
+bullets=bullets.filter(b=>b.life>0);for(let z of zombies.filter(z=>z.hp<=0)){score+=z.tough?35:10;kills++;burst(z.x,z.y,'#87a86c',14)}zombies=zombies.filter(z=>z.hp>0);
+for(let p of particles){p.x+=p.vx;p.y+=p.vy;p.life--}particles=particles.filter(p=>p.life>0);
+drawWorld();let sx=x=>W/2+(x-player.x),sy=y=>H/2+(y-player.y);
+for(let z of zombies){let x=sx(z.x),y=sy(z.y);ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(x+3,y+7,z.r*1.1,z.r*.7,0,0,7);ctx.fill();ctx.fillStyle=z.tough?'#718b42':'#8cae65';ctx.beginPath();ctx.arc(x,y+Math.sin(z.phase)*2,z.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#d9e7bd';ctx.fillRect(x-7,y-5,4,4);ctx.fillRect(x+4,y-5,4,4);ctx.fillStyle='#29352b';ctx.fillRect(x-6,y+5,12,3);ctx.fillStyle='#251';ctx.fillRect(x-z.r,y-z.r-9,z.r*2,4);ctx.fillStyle='#e05b4f';ctx.fillRect(x-z.r,y-z.r-9,z.r*2*Math.max(0,z.hp/z.max),4)}
+for(let b of bullets){let bx=sx(b.x),by=sy(b.y),ang=Math.atan2(b.vy,b.vx);ctx.save();ctx.translate(bx,by);ctx.rotate(ang);ctx.fillStyle=b.color;ctx.shadowBlur=b.kind==='laser'?16:7;ctx.shadowColor=b.color;if(b.kind==='pistol'){ctx.fillRect(-5,-2,10,4)}else if(b.kind==='shotgun'){ctx.beginPath();ctx.arc(0,0,3.5,0,7);ctx.fill()}else if(b.kind==='rifle'){ctx.fillRect(-8,-2,16,4)}else{ctx.beginPath();ctx.moveTo(-8,-4);ctx.lineTo(8,0);ctx.lineTo(-8,4);ctx.closePath();ctx.fill()}ctx.restore();ctx.shadowBlur=0}
+for(let p of particles){ctx.globalAlpha=Math.max(0,p.life/25);ctx.fillStyle=p.color;ctx.fillRect(sx(p.x),sy(p.y),4,4)}ctx.globalAlpha=1;
+let px=W/2,py=H/2;drawHuman(px,py,player.r,player.inv>0?'#d8d8d8':'#3e9bdb');let ca=Math.cos(player.angle),sa=Math.sin(player.angle),gx=px+ca*12,gy=py+sa*12;
+ctx.save();ctx.translate(gx,gy);ctx.rotate(player.angle);
+if(weapon==='pistol'){ctx.fillStyle='#d5d9dc';ctx.fillRect(0,-3,19,6);ctx.fillStyle='#343b40';ctx.fillRect(7,2,6,8)}
+if(weapon==='shotgun'){ctx.fillStyle='#8b603c';ctx.fillRect(-2,-5,28,10);ctx.fillStyle='#c7cdd0';ctx.fillRect(12,-3,24,6);ctx.fillStyle='#222';ctx.fillRect(1,4,8,7)}
+if(weapon==='rifle'){ctx.fillStyle='#344d3e';ctx.fillRect(-5,-5,34,10);ctx.fillStyle='#b7c5c8';ctx.fillRect(20,-3,20,5);ctx.fillStyle='#20272a';ctx.fillRect(6,5,6,9);ctx.fillRect(14,-8,8,3)}
+if(weapon==='laser'){ctx.fillStyle='#693c91';ctx.fillRect(-4,-7,31,14);ctx.fillStyle='#df9cff';ctx.fillRect(22,-4,18,8);ctx.fillStyle='#a5e9ff';ctx.fillRect(2,-3,13,6)}
+ctx.restore();
+ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(mouse.x,mouse.y,8,0,7);ctx.moveTo(mouse.x-13,mouse.y);ctx.lineTo(mouse.x+13,mouse.y);ctx.moveTo(mouse.x,mouse.y-13);ctx.lineTo(mouse.x,mouse.y+13);ctx.stroke();
+updateUI()}
+loop();updateUI();
+})();
+</script></body></html>
